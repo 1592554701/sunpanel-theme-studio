@@ -1,0 +1,58 @@
+{
+  "appJsonVersion": "1.1",
+  "author": "nixx",
+  "microAppId": "nixx-theme-studio",
+  "version": "1.3.0",
+  "entry": "main.js",
+  "icon": "icon.png",
+  "debug": false,
+  "apiVersion": "1.0.19",
+  "appInfo": {
+    "appName": "星河主题工坊",
+    "description": "7套单选互斥美化方案：梦幻星河、iOS 26极简清透、赛博霓虹（含节点几何磁吸网与霓虹拖尾）、樱花物语（含花瓣拖尾）、极简纯黑OLED、流体极光（含极光拖尾）+ 全特效自定义套装，支持小部件外观定制。",
+    "networkDescription": "纯本地运行，无需网络权限"
+  },
+  "locales": {
+    "zh-CN": "zh-CN.json",
+    "en-US": "en-US.json"
+  },
+  "defaultLocale": "zh-CN",
+  "permissions": [],
+  "networkDomains": [],
+  "dataNodes": {},
+  "components": {
+    "pages": {
+      "studio-main": {
+        "type": "main",
+        "width": 840,
+        "height": 680,
+        "resize": true,
+        "showFullscreenBtn": true,
+        "background": "linear-gradient(145deg, #0f1224 0%, #171a33 100%)",
+        "backgroundDark": "linear-gradient(145deg, #0f1224 0%, #171a33 100%)",
+        "headerTextColor": "#f4f6ff",
+        "headerTextColorDark": "#f4f6ff"
+      },
+      "studio-config": {
+        "width": 520,
+        "height": 560,
+        "resize": true,
+        "showFullscreenBtn": false,
+        "background": "linear-gradient(145deg, #0f1224 0%, #171a33 100%)",
+        "backgroundDark": "linear-gradient(145deg, #0f1224 0%, #171a33 100%)",
+        "headerTextColor": "#f4f6ff",
+        "headerTextColorDark": "#f4f6ff"
+      }
+    },
+    "widgets": {
+      "studio-widget": {
+        "configComponentName": "studio-config",
+        "size": ["1x1", "1x2", "2x1", "2x2"],
+        "background": "",
+        "widgetName": "星河主题工坊",
+        "widgetDescription": "多套美化方案单选切换引擎与快捷控制卡片（右键可定制卡片显示与快捷按钮）",
+        "sort": 10
+      }
+    }
+  }
+}
