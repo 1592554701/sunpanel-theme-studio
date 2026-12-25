@@ -1,4 +1,4 @@
-/* Sun-Panel 微应用 · 星河主题工坊 (nixx-theme-studio) v1.3.0 */
+/* Sun-Panel 微应用 · 星河主题工坊 (nixx-1) v1.3.0 */
 
 const STORAGE_KEY = "sunpanel.themeStudio.v2";
 
@@ -1408,7 +1408,7 @@ class StudioWidgetElement extends HTMLElement {
 getStudio();
 
 const appConfig = {
-  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-theme-studio", version: "1.3.0",
+  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-1", version: "1.3.0",
   entry: "main.js", icon: "icon.png", debug: false, apiVersion: "1.0.19", dev: false,
   appInfo: {
     appName: "星河主题工坊",
