@@ -1,4 +1,4 @@
-/* Sun-Panel 微应用 · 星河主题工坊 (nixx-1) v1.3.0 */
+/* Sun-Panel 微应用 · 星河主题工坊 (nixx-1) v1.3.1 */
 
 const STORAGE_KEY = "sunpanel.themeStudio.v2";
 
@@ -170,12 +170,11 @@ function defaultState() {
   };
 }
 
-function loadState() {
+function loadState(raw) {
   const base = defaultState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const p = JSON.parse(raw);
+      const p = typeof raw === "string" ? JSON.parse(raw) : raw;
       if (p.activeTheme === null || THEME_META.some((t) => t.id === p.activeTheme)) base.activeTheme = p.activeTheme;
       for (const id of THEME_META.map((t) => t.id)) {
         if (p[id] && typeof p[id] === "object") {
@@ -198,7 +197,6 @@ function loadState() {
   return base;
 }
 
-function saveState(st) { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); } catch {} }
 
 function compileEffective(st) {
   const f = Object.fromEntries(Object.keys(EFFECT_LABELS).map((k) => [k, false]));
@@ -652,7 +650,8 @@ function createThemeTrailController(getEff) {
 }
 
 /* ==================== Unified Runtime Engine ==================== */
-function createUnifiedEngine(getEffective) {
+function createUnifiedEngine(getEffective, api) {
+  let readyTimer = 0, introFrame = 0, disposed = false;
   const root = document.documentElement;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const contrast = matchMedia("(forced-colors: active)");
@@ -778,10 +777,10 @@ function createUnifiedEngine(getEffective) {
     const f = getEffective().flags;
     if (!interactiveMounted || !can || !f.meteor || document.hidden || !sky?.isConnected) return;
     const b = document.createElement("b"); b.style.cssText = `left:${rand(35, 115)}%;top:${rand(-10, 56)}%;color:${colors[Math.floor(rand(0, 3))]}`;
-    b.onanimationend = () => b.remove(); sky.append(b); timer = setTimeout(fall, rand(4200, 9900) / power);
+    b.onanimationend = () => b.remove(); sky.append(b); timer = api.timer.setTimeout(fall, rand(4200, 9900) / power);
   }
   function background() {
-    flies.length = 0; clearTimeout(timer); if (!sky) return; sky.replaceChildren();
+    flies.length = 0; api.timer.clearTimeout(timer); if (!sky) return; sky.replaceChildren();
     const f = getEffective().flags; if (!interactiveMounted || !can || document.hidden || !sky.isConnected) return;
     if (f.flies) {
       for (let i = 0; i < Math.min(42, innerWidth / 42) * power; i++) {
@@ -790,7 +789,7 @@ function createUnifiedEngine(getEffective) {
         flies.push({ node: fl, x: parseFloat(fl.style.left) / 100, y: parseFloat(fl.style.top) / 100, moved: false }); sky.append(fl);
       }
     }
-    if (f.meteor) timer = setTimeout(fall, 1800);
+    if (f.meteor) timer = api.timer.setTimeout(fall, 1800);
   }
   function deform(dt) {
     const dx = mouseX - prevX, dy = mouseY - prevY; prevX = mouseX; prevY = mouseY;
@@ -813,7 +812,7 @@ function createUnifiedEngine(getEffective) {
     else g.arc(0, 0, 6, 0, 2 * Math.PI);
     g.fill(); cursorTiles.set(id, tile); return tile;
   }
-  function stopDust() { samples = []; if (band) band.style.display = "none"; if (!activeDust) return; activeDust = false; root.classList.remove("gx-dust"); if (dust) dust.style.display = "none"; jobs.delete(tick); clearTimeout(nap); nap = 0; }
+  function stopDust() { samples = []; if (band) band.style.display = "none"; if (!activeDust) return; activeDust = false; root.classList.remove("gx-dust"); if (dust) dust.style.display = "none"; jobs.delete(tick); api.timer.clearTimeout(nap); nap = 0; }
   function paintDust(now) {
     const f = getEffective().flags; if (!interactiveMounted || !activeDust) return;
     if (!dust?.isConnected || !f.cursor || !can || document.hidden || contrast.matches) { stopDust(); return; }
@@ -838,7 +837,7 @@ function createUnifiedEngine(getEffective) {
     });
     ctx.restore(); ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(0, 0, 2.35, 0, Math.PI * 2);
     ctx.strokeStyle = "#29234aab"; ctx.lineWidth = 1.4; ctx.stroke(); ctx.fillStyle = "#fff"; ctx.fill();
-    if (interval > 20) nap = setTimeout(() => { nap = 0; tick = schedule(paintDust); }, interval - 17); else tick = schedule(paintDust);
+    if (interval > 20) nap = api.timer.setTimeout(() => { nap = 0; tick = schedule(paintDust); }, interval - 17); else tick = schedule(paintDust);
   }
   function syncWidgetCursor(e) {
     if (!e.target?.shadowRoot || !e.target.closest(".item-card-content")) return;
@@ -858,7 +857,7 @@ function createUnifiedEngine(getEffective) {
     const f = getEffective().flags;
     if (!interactiveMounted || !ctx || document.hidden || !can || !f.cursor || contrast.matches || e.pointerType !== "mouse" || (!checked && excluded(e))) { stopDust(); return; }
     if (e.type === "pointerover" || !activeDust) syncWidgetCursor(e);
-    if (nap) { clearTimeout(nap); nap = 0; tick = schedule(paintDust); }
+    if (nap) { api.timer.clearTimeout(nap); nap = 0; tick = schedule(paintDust); }
     mouseX = e.clientX; mouseY = e.clientY;
     if (!activeDust) { lastInput = performance.now(); prevX = mouseX; prevY = mouseY; bend.fill(0); rate.fill(0); }
     dust.style.transform = `translate3d(${e.clientX - 64}px,${e.clientY - 64}px,0)`;
@@ -933,7 +932,7 @@ function createUnifiedEngine(getEffective) {
     };
     img.src = url;
   }
-  function watchWall() { clearInterval(wallTimer); if (interactiveMounted && !document.hidden && getEffective().flags.wallTone) wallTimer = setInterval(readWall, 5000); }
+  function watchWall() { api.timer.clearInterval(wallTimer); if (interactiveMounted && !document.hidden && getEffective().flags.wallTone) wallTimer = api.timer.setInterval(readWall, 5000); }
   function releaseFocus() {
     if (magnetIcon) { magnetIcon.style.removeProperty("--gx-shift"); magnetIcon = null; }
     if (focusCard) { for (const dot of ring) dot.remove(); focusCard.classList.remove("gx-focus"); for (const k of ["--ray-x", "--ray-y", "--ray-angle"]) focusCard.style.removeProperty(k); focusCard = null; }
@@ -964,7 +963,8 @@ function createUnifiedEngine(getEffective) {
     if (scroll === main && sky.isConnected) return;
     main = scroll; scroll.before(sky); background();
     if (getEffective().flags.pick) document.querySelectorAll(".item-card-content .item-icon img").forEach(pigment);
-    let count = 0; function ready() { if (!interactiveMounted || main !== scroll) return; if (scroll.querySelector(".item-card-box")) requestAnimationFrame(intro); else if (++count < 60) setTimeout(ready, 100); } ready();
+    api.timer.clearTimeout(readyTimer); cancelAnimationFrame(introFrame);
+    let count = 0; function ready() { if (!interactiveMounted || main !== scroll) return; if (scroll.querySelector(".item-card-box")) introFrame = requestAnimationFrame(intro); else if (++count < 60) readyTimer = api.timer.setTimeout(ready, 100); } ready();
   }
   function releaseCard() { if (!pressed) return; const { el, anim } = pressed; pressed = null; anim.cancel(); el.animate([{ scale: ".965" }, { scale: "1.021", offset: 0.36 }, { scale: ".994", offset: 0.68 }, { scale: "1" }], { duration: 360, easing: "ease-out" }); }
 
@@ -1020,7 +1020,7 @@ function createUnifiedEngine(getEffective) {
 
   function unmountInteractive() {
     if (!interactiveMounted) return;
-    interactiveMounted = false; cancelAnimationFrame(frameId); frameId = 0; clearTimeout(timer); clearTimeout(nap); clearInterval(wallTimer);
+    interactiveMounted = false; api.timer.clearTimeout(readyTimer); cancelAnimationFrame(introFrame); cancelAnimationFrame(frameId); frameId = 0; api.timer.clearTimeout(timer); api.timer.clearTimeout(nap); api.timer.clearInterval(wallTimer);
     jobs.clear(); stopDust(); resetParticles(); releaseCard(); clearLights();
     if (appObserver) { appObserver.disconnect(); appObserver = null; }
     while (cleanups.length) cleanups.pop()();
@@ -1034,8 +1034,7 @@ function createUnifiedEngine(getEffective) {
   }
 
   function sync(changedKey = null) {
-    document.getElementById("galaxy-control")?.remove();
-    const eff = getEffective(), f = eff.flags;
+    const eff = disposed ? { active:false, flags:{} } : getEffective(), f = eff.flags;
     can = !motion.matches; power = (eff.level || 85) / 100;
 
     if (!eff.active) {
@@ -1144,30 +1143,102 @@ function createUnifiedEngine(getEffective) {
     }
   }
 
-  return { sync };
+  return { sync, dispose() { disposed = true; sync(); lensSvg?.remove(); } };
 }
 
-/* ==================== Global Singleton Store ==================== */
-function getStudio() {
-  if (window.__spThemeStudioV4) return window.__spThemeStudioV4;
-  document.getElementById("galaxy-control")?.remove();
-  const state = loadState();
-  const listeners = new Set();
-  const engine = createUnifiedEngine(() => compileEffective(state));
-
-  function mutate(fn, changedKey = null) {
-    fn(state); saveState(state); engine.sync(changedKey);
-    listeners.forEach((cb) => { try { cb(state); } catch {} });
+/* 同一微应用的窗口和小部件共享状态。最后一个实例退出时释放引擎。 */
+let session = null;
+let writes = Promise.resolve();
+function createSession() {
+  const views = new Set();
+  let owner, engine, state, generation = 0;
+  function attach(next) {
+    owner = next;
+    const token = ++generation;
+    if (!owner) return;
+    if (state) return start();
+    const api = owner.spCtx.api;
+    writes.then(() => token === generation ? api.localCache.user.get(STORAGE_KEY) : null)
+      .catch(() => { console.warn("星河主题工坊：读取偏好失败，使用默认设置。"); return null; })
+      .then(raw => {
+        if (token !== generation) return;
+        state = loadState(raw);
+        start();
+      });
   }
-  function toggleTheme(id) { mutate((s) => { s.activeTheme = s.activeTheme === id ? null : id; }); }
-  function subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); }
-
-  const studio = { state, mutate, toggleTheme, subscribe };
-  window.__spThemeStudioV4 = studio; window.__spThemeStudioV3 = studio; window.__spThemeStudioV2 = studio; window.__spThemeStudio = studio;
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => engine.sync(), { once: true });
-  else engine.sync();
-  return studio;
+  function start() {
+    engine = createUnifiedEngine(() => compileEffective(state), owner.spCtx.api);
+    engine.sync();
+    for (const view of views) view.showStudio();
+  }
+  function mutate(fn, changedKey = null) {
+    if (!state || !owner) return;
+    fn(state);
+    const snapshot = JSON.parse(JSON.stringify(state));
+    const api = owner.spCtx.api;
+    writes = writes.then(() => (owner?.spCtx.api || api).localCache.user.set(STORAGE_KEY, snapshot, 0))
+      .catch(() => console.warn("星河主题工坊：偏好保存失败。"));
+    engine.sync(changedKey);
+    for (const view of views) view.render();
+  }
+  return {
+    get state() { return state; },
+    mutate,
+    toggleTheme(id) { mutate(s => { s.activeTheme = s.activeTheme === id ? null : id; }); },
+    join(view) {
+      views.add(view);
+      if (!owner) attach(view);
+      else if (state) view.showStudio();
+    },
+    leave(view) {
+      views.delete(view);
+      if (owner !== view) return;
+      engine?.dispose();
+      engine = null;
+      attach(views.values().next().value);
+      if (!views.size) session = null;
+    }
+  };
 }
+
+class StudioElement extends HTMLElement {
+  get spCtx() { return this._ctx; }
+  set spCtx(value) {
+    const previous = this._ctx?.api;
+    if (this.studio && previous !== value?.api) this.onDisconnected();
+    this._ctx = value;
+    if (this.isConnected) this.connectStudio();
+  }
+  updateContext(patch) {
+    if (!patch) return;
+    const fields = Object.entries(patch).filter(([, v]) => v !== undefined);
+    this.spCtx = { ...this.spCtx, ...Object.fromEntries(fields) };
+  }
+  connectedCallback() { this.connectStudio(); }
+  connectStudio() {
+    if (this.studio) {
+      if (this.studio.state) this.render();
+      return;
+    }
+    const api = this.spCtx?.api;
+    if (!api?.localCache?.user || !api.timer) {
+      this.shadowRoot.textContent = "等待 Sun-Panel 提供缓存和定时器接口…";
+      return;
+    }
+    this.studio = session ??= createSession();
+    this.studio.join(this);
+  }
+  showStudio() {
+    if (this instanceof StudioPageElement) this.selected = this.studio.state.activeTheme || "galaxy";
+    this.render();
+  }
+  disconnectedCallback() { this.onDisconnected(); }
+  onDisconnected() {
+    this.studio?.leave(this);
+    this.studio = null;
+  }
+}
+
 
 /* ==================== Studio Control Center UI ==================== */
 const PAGE_CSS = `
@@ -1206,10 +1277,8 @@ const PAGE_CSS = `
 .tip{margin-top:12px;font-size:12px;color:#98a2c7;line-height:1.5;}
 `;
 
-class StudioPageElement extends HTMLElement {
+class StudioPageElement extends StudioElement {
   constructor() { super(); this.attachShadow({ mode: "open" }); this.selected = null; this._unsub = null; }
-  connectedCallback() { this.studio = getStudio(); this.selected = this.studio.state.activeTheme || "galaxy"; this.render(); this._unsub = this.studio.subscribe(() => this.render()); }
-  disconnectedCallback() { this._unsub?.(); }
 
   render() {
     const st = this.studio.state, sel = this.selected || "galaxy";
@@ -1291,10 +1360,8 @@ input[type=text]{width:170px;}
 .btn:hover{filter:brightness(1.12);}
 `;
 
-class StudioConfigElement extends HTMLElement {
+class StudioConfigElement extends StudioElement {
   constructor() { super(); this.attachShadow({ mode: "open" }); this._unsub = null; }
-  connectedCallback() { this.studio = getStudio(); this.render(); this._unsub = this.studio.subscribe(() => this.render()); }
-  disconnectedCallback() { this._unsub?.(); }
 
   render() {
     const w = this.studio.state.widget;
@@ -1374,10 +1441,8 @@ const WIDGET_CSS = `
 .sub{font-size:11px;color:rgba(255,255,255,.72);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 `;
 
-class StudioWidgetElement extends HTMLElement {
+class StudioWidgetElement extends StudioElement {
   constructor() { super(); this.attachShadow({ mode: "open" }); this._unsub = null; this._lastTheme = "galaxy"; }
-  connectedCallback() { this.studio = getStudio(); this.render(); this._unsub = this.studio.subscribe(() => this.render()); }
-  disconnectedCallback() { this._unsub?.(); }
   openStudio() { this.spCtx?.api?.window?.open?.({ componentName: "studio-main", title: "星河主题工坊" }); }
   render() {
     const st = this.studio.state, w = st.widget || defaultState().widget;
@@ -1405,10 +1470,9 @@ class StudioWidgetElement extends HTMLElement {
   }
 }
 
-getStudio();
 
 const appConfig = {
-  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-1", version: "1.3.0",
+  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-1", version: "1.3.1",
   entry: "main.js", icon: "icon.png", debug: false, apiVersion: "1.0.19", dev: false,
   appInfo: {
     appName: "星河主题工坊",
