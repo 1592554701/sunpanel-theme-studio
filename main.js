@@ -1,4 +1,4 @@
-/* Sun-Panel 微应用 · 星河主题工坊 (nixx-1) v1.3.1 */
+/* Sun-Panel 微应用 · 星河主题工坊 (nixx-1) v1.4.0 */
 
 const STORAGE_KEY = "sunpanel.themeStudio.v2";
 
@@ -162,6 +162,7 @@ function defaultState() {
     },
     widget: {
       title: "星河主题工坊",
+      displayMode: "full",
       showPills: true,
       showConfigBtn: true,
       clickAction: "openStudio",
@@ -184,6 +185,7 @@ function loadState(raw) {
         }
       }
       if (p.widget && typeof p.widget === "object") {
+        if (["full", "minimal", "silent"].includes(p.widget.displayMode)) base.widget.displayMode = p.widget.displayMode;
         if (typeof p.widget.title === "string") base.widget.title = p.widget.title;
         if (typeof p.widget.showPills === "boolean") base.widget.showPills = p.widget.showPills;
         if (typeof p.widget.showConfigBtn === "boolean") base.widget.showConfigBtn = p.widget.showConfigBtn;
@@ -1149,7 +1151,7 @@ function createUnifiedEngine(getEffective, api) {
 /* 同一微应用的窗口和小部件共享状态。最后一个实例退出时释放引擎。 */
 let session = null;
 let writes = Promise.resolve();
-function createSession() {
+function createSession(role) {
   const views = new Set();
   let owner, engine, state, generation = 0;
   function attach(next) {
@@ -1157,6 +1159,10 @@ function createSession() {
     const token = ++generation;
     if (!owner) return;
     if (state) return start();
+    if (role === 0) {
+      state = loadState(owner.spCtx.widgetInfo?.config?.guestTheme);
+      return start();
+    }
     const api = owner.spCtx.api;
     writes.then(() => token === generation ? api.localCache.user.get(STORAGE_KEY) : null)
       .catch(() => { console.warn("星河主题工坊：读取偏好失败，使用默认设置。"); return null; })
@@ -1171,12 +1177,15 @@ function createSession() {
     engine.sync();
     for (const view of views) view.showStudio();
   }
-  function mutate(fn, changedKey = null) {
-    if (!state || !owner) return;
+  function mutate(view, fn, changedKey = null) {
+    if (!state || !owner || !views.has(view) || !view.canEdit || view.spCtx.role !== role) return;
     fn(state);
     const snapshot = JSON.parse(JSON.stringify(state));
-    const api = owner.spCtx.api;
-    writes = writes.then(() => (owner?.spCtx.api || api).localCache.user.set(STORAGE_KEY, snapshot, 0))
+    const api = view.spCtx.api;
+    writes = writes.then(() => {
+      if (view.spCtx?.role === role && view.spCtx.api === api && (!session || session.role === role))
+        return api.localCache.user.set(STORAGE_KEY, snapshot, 0);
+    })
       .catch(() => console.warn("星河主题工坊：偏好保存失败。"));
     engine.sync(changedKey);
     for (const view of views) view.render();
@@ -1184,7 +1193,18 @@ function createSession() {
   return {
     get state() { return state; },
     mutate,
-    toggleTheme(id) { mutate(s => { s.activeTheme = s.activeTheme === id ? null : id; }); },
+    role,
+    toggleTheme(view, id) { mutate(view, s => { s.activeTheme = s.activeTheme === id ? null : id; }); },
+    retire() {
+      views.forEach(view => {
+        view.studio = null;
+        view.shadowRoot.replaceChildren();
+      });
+      views.clear();
+      engine?.dispose();
+      attach(null);
+      session = null;
+    },
     join(view) {
       views.add(view);
       if (!owner) attach(view);
@@ -1196,16 +1216,36 @@ function createSession() {
       engine?.dispose();
       engine = null;
       attach(views.values().next().value);
-      if (!views.size) session = null;
+      if (!views.size && session === this) session = null;
     }
   };
 }
 
 class StudioElement extends HTMLElement {
+  get canEdit() { return [1, 2].includes(this.spCtx?.role); }
+  displaySettings() {
+    const mode = this.studio.state.widget.displayMode;
+    return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px">
+      <label>首页卡片 <select id="display-mode">
+      ${[["full","完整"],["minimal","极简"],["silent","静默"]].map(([id,label]) =>
+        `<option value="${id}" ${mode === id ? "selected" : ""}>${label}</option>`).join("")}
+      </select></label>
+      <span style="font-size:12px;color:#bfcee6">访客始终隐藏控件 · 静默仍占位，可从后台快捷启动恢复</span>
+    </div>`;
+  }
+  bindDisplay() {
+    this.shadowRoot.querySelector("#display-mode").onchange = e => {
+      this.studio?.mutate(this, s => { s.widget.displayMode = e.target.value; });
+    };
+  }
   get spCtx() { return this._ctx; }
   set spCtx(value) {
     const previous = this._ctx?.api;
-    if (this.studio && previous !== value?.api) this.onDisconnected();
+    if (this.studio && (previous !== value?.api || this.studio.role !== value?.role ||
+        (value?.role === 0 && value.widgetInfo !== this._ctx.widgetInfo))) {
+      this.onDisconnected();
+      this.shadowRoot.replaceChildren();
+    }
     this._ctx = value;
     if (this.isConnected) this.connectStudio();
   }
@@ -1220,12 +1260,17 @@ class StudioElement extends HTMLElement {
       if (this.studio.state) this.render();
       return;
     }
-    const api = this.spCtx?.api;
-    if (!api?.localCache?.user || !api.timer) {
+    const { api, role } = this.spCtx || {};
+    if (!this.canEdit && (!(this instanceof StudioWidgetElement) || role !== 0)) {
+      this.shadowRoot.textContent = this instanceof StudioWidgetElement ? "" : "请登录后管理主题";
+      return;
+    }
+    if (!api?.timer || (this.canEdit && !api.localCache?.user)) {
       this.shadowRoot.textContent = "等待 Sun-Panel 提供缓存和定时器接口…";
       return;
     }
-    this.studio = session ??= createSession();
+    if (session && session.role !== role) session.retire();
+    this.studio = session ??= createSession(role);
     this.studio.join(this);
   }
   showStudio() {
@@ -1310,6 +1355,7 @@ class StudioPageElement extends StudioElement {
           <div class="title">✦ 星河主题工坊 <span class="subinfo">单选互斥 · 当前：${activeMeta ? activeMeta.icon + " " + activeMeta.name : "已全部关闭"}</span></div>
           <button class="btn" id="all-off">全部关闭</button>
         </div>
+        ${this.displaySettings()}
         <div class="cards">
           ${THEME_META.map((t) => {
             const on = st.activeTheme === t.id;
@@ -1324,13 +1370,14 @@ class StudioPageElement extends StudioElement {
         <div class="tip">说明：同时仅启用一套主题；如需跨主题自由混搭，请启用「🧩 自定义套装」。注：「壁纸自动取色」仅对 Sun-Panel 本地上传/图库壁纸生效（必应等外链壁纸受浏览器跨域策略限制无法读取像素）。</div>
       </div>`;
 
-    this.shadowRoot.querySelector("#all-off")?.addEventListener("click", () => this.studio.mutate((s) => { s.activeTheme = null; }));
+    this.bindDisplay();
+    this.shadowRoot.querySelector("#all-off")?.addEventListener("click", () => this.studio?.mutate(this, (s) => { s.activeTheme = null; }));
     this.shadowRoot.querySelectorAll("[data-select-card]").forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("[data-master]")) { this.selected = el.dataset.selectCard; this.render(); } }));
-    this.shadowRoot.querySelectorAll("[data-master]").forEach((btn) => btn.addEventListener("click", (e) => { e.stopPropagation(); this.selected = btn.dataset.master; this.studio.toggleTheme(btn.dataset.master); }));
-    this.shadowRoot.querySelectorAll("[data-theme]").forEach((btn) => btn.addEventListener("click", () => { const { theme, key } = btn.dataset; this.studio.mutate((s) => { s[theme][key] = !s[theme][key]; }, key); }));
-    this.shadowRoot.querySelectorAll("[data-reset]").forEach((btn) => btn.addEventListener("click", () => { const t = btn.dataset.reset; this.studio.mutate((s) => { s[t] = { ...defaultState()[t] }; }); }));
-    this.shadowRoot.querySelectorAll("[data-select]").forEach((selEl) => selEl.addEventListener("change", () => { const [t, k] = selEl.dataset.select.split(":"); this.studio.mutate((s) => { s[t][k] = selEl.value; }, k); }));
-    this.shadowRoot.querySelectorAll("[data-range]").forEach((rng) => rng.addEventListener("input", () => { const [t, k] = rng.dataset.range.split(":"); this.studio.mutate((s) => { s[t][k] = rng.valueAsNumber; }, k); }));
+    this.shadowRoot.querySelectorAll("[data-master]").forEach((btn) => btn.addEventListener("click", (e) => { e.stopPropagation(); this.selected = btn.dataset.master; this.studio?.toggleTheme(this, btn.dataset.master); }));
+    this.shadowRoot.querySelectorAll("[data-theme]").forEach((btn) => btn.addEventListener("click", () => { const { theme, key } = btn.dataset; this.studio?.mutate(this, (s) => { s[theme][key] = !s[theme][key]; }, key); }));
+    this.shadowRoot.querySelectorAll("[data-reset]").forEach((btn) => btn.addEventListener("click", () => { const t = btn.dataset.reset; this.studio?.mutate(this, (s) => { s[t] = { ...defaultState()[t] }; }); }));
+    this.shadowRoot.querySelectorAll("[data-select]").forEach((selEl) => selEl.addEventListener("change", () => { const [t, k] = selEl.dataset.select.split(":"); this.studio?.mutate(this, (s) => { s[t][k] = selEl.value; }, k); }));
+    this.shadowRoot.querySelectorAll("[data-range]").forEach((rng) => rng.addEventListener("input", () => { const [t, k] = rng.dataset.range.split(":"); this.studio?.mutate(this, (s) => { s[t][k] = rng.valueAsNumber; }, k); }));
   }
 }
 
@@ -1370,7 +1417,10 @@ class StudioConfigElement extends StudioElement {
       <div class="wrap">
         <div class="head"><div class="title">⚙ 小部件卡片配置</div></div>
         <div class="card">
-          <div class="sec">外观与交互</div>
+          ${this.displaySettings()}
+          ${this.spCtx.role === 2 && this.spCtx.widgetInfo?.widgetId && this.spCtx.api.widget?.save ?
+            '<div class="row"><span>访客主题 · 仅同步当前方案和特效</span><button class="btn" id="publish">发布给访客</button></div>' : ""}
+          <div class="sec">外观与交互 · 完整模式</div>
           <div class="row"><span>卡片标题</span><input type="text" id="w-title" value="${(w.title || "星河主题工坊").replace(/"/g, "&quot;")}" maxlength="16"></div>
           <div class="row"><span>显示快捷主题切换按钮</span><button class="sw ${w.showPills ? "on" : ""}" id="w-pills"></button></div>
           <div class="row"><span>显示右上角「配置」按钮</span><button class="sw ${w.showConfigBtn ? "on" : ""}" id="w-cfgbtn"></button></div>
@@ -1393,23 +1443,39 @@ class StudioConfigElement extends StudioElement {
         </div>
       </div>`;
 
+    this.bindDisplay();
+    this.shadowRoot.querySelector("#publish")?.addEventListener("click", async e => {
+      if (this.spCtx.role !== 2 || !this.studio) return;
+      const { api, widgetInfo } = this.spCtx;
+      const { activeTheme } = this.studio.state;
+      const guestTheme = { activeTheme };
+      if (activeTheme) guestTheme[activeTheme] = { ...this.studio.state[activeTheme] };
+      const button = e.currentTarget;
+      button.disabled = true;
+      try {
+        await api.widget.save({ ...widgetInfo, config: { ...widgetInfo.config, guestTheme } });
+        button.textContent = "已发布，访客刷新生效";
+      } catch {
+        button.textContent = "发布失败，点击重试";
+      } finally { button.disabled = false; }
+    });
     this.shadowRoot.querySelector("#w-title")?.addEventListener("change", (e) => {
       const v = e.target.value.trim() || "星河主题工坊";
-      this.studio.mutate((s) => { s.widget.title = v; });
+      this.studio?.mutate(this, (s) => { s.widget.title = v; });
     });
     this.shadowRoot.querySelector("#w-pills")?.addEventListener("click", () => {
-      this.studio.mutate((s) => { s.widget.showPills = !s.widget.showPills; });
+      this.studio?.mutate(this, (s) => { s.widget.showPills = !s.widget.showPills; });
     });
     this.shadowRoot.querySelector("#w-cfgbtn")?.addEventListener("click", () => {
-      this.studio.mutate((s) => { s.widget.showConfigBtn = !s.widget.showConfigBtn; });
+      this.studio?.mutate(this, (s) => { s.widget.showConfigBtn = !s.widget.showConfigBtn; });
     });
     this.shadowRoot.querySelector("#w-click")?.addEventListener("change", (e) => {
-      this.studio.mutate((s) => { s.widget.clickAction = e.target.value; });
+      this.studio?.mutate(this, (s) => { s.widget.clickAction = e.target.value; });
     });
     this.shadowRoot.querySelectorAll("[data-vis]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.dataset.vis;
-        this.studio.mutate((s) => {
+        this.studio?.mutate(this, (s) => {
           const arr = s.widget.visibleThemes || [];
           if (arr.includes(id)) s.widget.visibleThemes = arr.filter((x) => x !== id);
           else s.widget.visibleThemes = THEME_META.map((t) => t.id).filter((x) => x === id || arr.includes(x));
@@ -1417,10 +1483,10 @@ class StudioConfigElement extends StudioElement {
       });
     });
     this.shadowRoot.querySelector("#w-reset")?.addEventListener("click", () => {
-      this.studio.mutate((s) => { s.widget = { ...defaultState().widget }; });
+      this.studio?.mutate(this, (s) => { s.widget = { ...defaultState().widget }; });
     });
     this.shadowRoot.querySelector("#w-open")?.addEventListener("click", () => {
-      this.spCtx?.api?.window?.open?.({ componentName: "studio-main", title: "星河主题工坊" });
+      if (this.canEdit) this.spCtx?.api?.window?.open?.({ componentName: "studio-main", title: "星河主题工坊" });
     });
   }
 }
@@ -1435,7 +1501,7 @@ const WIDGET_CSS = `
 .dot{width:8px;height:8px;border-radius:50%;background:#6b7280;flex-shrink:0;}
 .dot.on{background:#86f7ff;box-shadow:0 0 8px #86f7ff;}
 .gear{font-size:11px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;cursor:pointer;flex-shrink:0;}
-.pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px;margin-top:6px;}
+.pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:4px;margin-top:6px;}
 .pill{padding:4px 3px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#d7ddf5;font-size:11px;text-align:center;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .pill.on{border-color:#86f7ff;background:rgba(134,247,255,.22);color:#fff;font-weight:600;}
 .sub{font-size:11px;color:rgba(255,255,255,.72);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -1443,15 +1509,24 @@ const WIDGET_CSS = `
 
 class StudioWidgetElement extends StudioElement {
   constructor() { super(); this.attachShadow({ mode: "open" }); this._unsub = null; this._lastTheme = "galaxy"; }
-  openStudio() { this.spCtx?.api?.window?.open?.({ componentName: "studio-main", title: "星河主题工坊" }); }
+  openStudio() { if (this.canEdit) this.spCtx?.api?.window?.open?.({ componentName: "studio-main", title: "星河主题工坊" }); }
   render() {
     const st = this.studio.state, w = st.widget || defaultState().widget;
+    if (!this.canEdit || w.displayMode === "silent") {
+      this.shadowRoot.replaceChildren();
+      return;
+    }
     if (st.activeTheme) this._lastTheme = st.activeTheme;
     const active = THEME_META.find((t) => t.id === st.activeTheme);
+    if (w.displayMode === "minimal") {
+      this.shadowRoot.innerHTML = `<style>button{width:100%;height:100%;border:0;background:none;color:white;font-weight:600;cursor:pointer;text-shadow:0 1px 5px #10172d}</style><button title="打开星河主题工坊">${active ? active.icon + " " + active.name : "主题已关闭"}</button>`;
+      this.shadowRoot.querySelector("button").onclick = () => this.openStudio();
+      return;
+    }
     const size = this.spCtx?.gridSize || this.spCtx?.widgetInfo?.gridSize || "2x1", compact = size === "1x1";
     const visSet = new Set(w.visibleThemes || THEME_META.map((t) => t.id));
     const shownThemes = THEME_META.filter((t) => visSet.has(t.id));
-    const cardTitle = compact ? "主题" : (w.title || "星河主题工坊");
+    const cardTitle = compact ? "主题" : (w.title || "星河主题工坊").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
     this.shadowRoot.innerHTML = `<style>${WIDGET_CSS}</style>
       <div class="box" id="open-box">
@@ -1463,20 +1538,20 @@ class StudioWidgetElement extends StudioElement {
     this.shadowRoot.querySelector("#open-btn")?.addEventListener("click", (e) => { e.stopPropagation(); this.openStudio(); });
     this.shadowRoot.querySelector("#open-box")?.addEventListener("click", (e) => {
       if (e.target.closest("[data-t]") || e.target.closest("#open-btn")) return;
-      if (w.clickAction === "toggleActive") this.studio.toggleTheme(st.activeTheme || this._lastTheme || "galaxy");
+      if (w.clickAction === "toggleActive") this.studio?.toggleTheme(this, st.activeTheme || this._lastTheme || "galaxy");
       else this.openStudio();
     });
-    this.shadowRoot.querySelectorAll("[data-t]").forEach((btn) => btn.addEventListener("click", (e) => { e.stopPropagation(); this.studio.toggleTheme(btn.dataset.t); }));
+    this.shadowRoot.querySelectorAll("[data-t]").forEach((btn) => btn.addEventListener("click", (e) => { e.stopPropagation(); this.studio?.toggleTheme(this, btn.dataset.t); }));
   }
 }
 
 
 const appConfig = {
-  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-1", version: "1.3.1",
+  appJsonVersion: "1.1", author: "nixx", microAppId: "nixx-1", version: "1.4.0",
   entry: "main.js", icon: "icon.png", debug: false, apiVersion: "1.0.19", dev: false,
   appInfo: {
     appName: "星河主题工坊",
-    description: "7套单选互斥美化方案：梦幻星河、iOS 26极简清透、赛博霓虹（含节点几何磁吸网与霓虹拖尾）、樱花物语（含花瓣拖尾）、极简纯黑OLED、流体极光（含极光拖尾）+ 全特效自定义套装，支持小部件外观定制。",
+    description: "7 套主题与自定义特效，支持完整、极简、静默三种卡片模式。访客只读，管理员可发布访客主题。",
     networkDescription: "纯本地运行，无需网络权限",
   },
   locales: { "zh-CN": "zh-CN.json", "en-US": "en-US.json" },
